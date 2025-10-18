@@ -11,37 +11,35 @@ fn main() {
         .subcommand_required(true)
         .subcommand(
             Command::new("set")
-            .about("set a key to simple kvs")
-            .arg(arg!([KEY]).required(true))
-            .arg(arg!([VALUE]).required(true)),
+                .about("set a key to simple kvs")
+                .arg(arg!([KEY]).required(true))
+                .arg(arg!([VALUE]).required(true)),
         )
         .subcommand(
             Command::new("get")
-            .about("get key from simple kvs")
-            .arg(arg!([KEY]).required(true)),
+                .about("get key from simple kvs")
+                .arg(arg!([KEY]).required(true)),
         )
         .subcommand(
             Command::new("rm")
-            .about("remove key from simple kvs")
-            .arg(arg!([KEY]).required(true)),
+                .about("remove key from simple kvs")
+                .arg(arg!([KEY]).required(true)),
         )
         .get_matches();
 
     match matches.subcommand() {
-        Some(("set", sub_matches)) => {
+        Some(("set", _sub_matches)) => {
             eprintln!("unimplemented");
             exit(1);
-        },
-         Some(("get", sub_matches)) => {
+        }
+        Some(("get", _sub_matches)) => {
             eprintln!("unimplemented");
             exit(1);
-        },
-         Some(("rm", sub_matches)) => {
+        }
+        Some(("rm", _sub_matches)) => {
             eprintln!("unimplemented");
             exit(1);
-        },
+        }
         _ => unreachable!("Exhausted list of subcommands and subcommand_required prevents `None`"),
     }
-    
-
 }
