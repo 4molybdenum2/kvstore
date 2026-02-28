@@ -1,7 +1,9 @@
 use clap::{arg, Command};
+use kvs::{AliasedResult, KvStore};
 use std::process::exit;
+use std::env;
 
-fn main() {
+fn main() -> AliasedResult<()> {
     let matches = Command::new("kvs")
         .version(env!("CARGO_PKG_VERSION"))
         .author(env!("CARGO_PKG_AUTHORS"))
@@ -27,19 +29,41 @@ fn main() {
         )
         .get_matches();
 
+    // Open store in current working directory
+    let current_dir = env::current_dir()?;
+    let mut store = KvStore::open(current_dir)?;
+
     match matches.subcommand() {
-        Some(("set", _sub_matches)) => {
-            eprintln!("unimplemented");
-            exit(1);
+        Some(("set", sub)) => {
+            let key = sub.get_one::<String>("KEY").unwrap().to_owned();
+            let value = sub.get_one::<String>("VALUE").unwrap().to_owned();
+
+            store.set(key, value)?;
+            Ok(())
         }
-        Some(("get", _sub_matches)) => {
-            eprintln!("unimplemented");
-            exit(1);
+
+        Some(("get", sub)) => {
+            let key = sub.get_one::<String>("KEY").unwrap().to_owned();
+
+            match store.get(key)? {
+                Some(value) => println!("{value}"),
+                None => println!("Key not found"),
+            }
+
+            Ok(())
         }
-        Some(("rm", _sub_matches)) => {
-            eprintln!("unimplemented");
-            exit(1);
+
+        Some(("rm", sub)) => {
+            let key = sub.get_one::<String>("KEY").unwrap().to_owned();
+
+            if let Err(_) = store.remove(key) {
+                eprintln!("Key not found");
+                exit(1);
+            }
+
+            Ok(())
         }
-        _ => unreachable!("Exhausted list of subcommands and subcommand_required prevents `None`"),
+
+        _ => unreachable!(),
     }
 }
