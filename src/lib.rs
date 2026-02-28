@@ -1,9 +1,13 @@
 #![deny(missing_docs)]
 //! This is a public KvStore instance for storing key value pairs
 use ::std::collections::HashMap;
-use std::{fs::File, io::{BufReader, BufRead}, path::{PathBuf}};
-use failure::{Error, err_msg};
-use serde::{Serialize, Deserialize};
+use failure::{err_msg, Error};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::File,
+    io::{Write, BufRead, BufReader},
+    path::PathBuf,
+};
 
 /// Type alias for Result<T,E> type
 pub type AliasedResult<T> = Result<T, Error>;
@@ -12,17 +16,17 @@ pub type AliasedResult<T> = Result<T, Error>;
 #[derive(Serialize, Deserialize)]
 pub enum LogCommand {
     /// Set command for Log Command
-    Set { 
+    Set {
         /// Key for the serializable struct
-        key: String, 
+        key: String,
         /// Value for the serializable struct
-        value: String 
+        value: String,
     },
     /// Remove command for Log Command
     Remove {
         /// Key for the serializable struct
-        key: String
-    }
+        key: String,
+    },
 }
 
 /// The `KvStore` stores string key/value pairs.
@@ -35,7 +39,7 @@ pub struct KvStore {
 }
 
 impl KvStore {
-    /// Open a new file 
+    /// Open a new file
     pub fn open(path: impl Into<PathBuf>) -> AliasedResult<KvStore> {
         let dir = path.into();
         std::fs::create_dir_all(&dir)?;
@@ -65,14 +69,13 @@ impl KvStore {
         Ok(KvStore { store, log_path })
     }
 
-
     /// Sets a ket value pair to our KvStore instance
     pub fn set(&mut self, k: String, v: String) -> AliasedResult<()> {
         self.store.insert(k.clone(), v.clone());
 
         let cmd = LogCommand::Set { key: k, value: v };
         self.append_log(&cmd)?;
-        
+
         Ok(())
     }
 
@@ -85,20 +88,20 @@ impl KvStore {
     }
 
     /// Removes a key value pair from our KvStore instance
-    pub fn remove(&mut self, k: String) -> AliasedResult<()>{
+    pub fn remove(&mut self, k: String) -> AliasedResult<()> {
         self.store
             .remove(&k)
             .ok_or_else(|| err_msg("Key not found"))?;
 
         let cmd = LogCommand::Remove { key: k };
         self.append_log(&cmd)?;
-        
+
         Ok(())
     }
 
     fn append_log(&self, cmd: &LogCommand) -> AliasedResult<()> {
-        use std::io::Write;
         use std::fs::OpenOptions;
+        use std::io::Write;
 
         let mut file = OpenOptions::new()
             .create(true)
@@ -107,6 +110,51 @@ impl KvStore {
 
         let serialized = serde_json::to_string(cmd)?;
         writeln!(file, "{}", serialized)?;
+
+        if self.should_compact()? {
+            self.compact()?;
+        }
+
+        Ok(())
+    }
+
+    fn should_compact(&self) -> AliasedResult<bool> {
+        const COMPACT_THRESHOLD: u64 = 1 * 1024 * 1024; // 1 MB
+
+        if !self.log_path.exists() {
+            return Ok(false);
+        }
+
+        let metadata = std::fs::metadata(&self.log_path)?;
+        let log_size = metadata.len();
+
+        Ok(log_size > COMPACT_THRESHOLD)
+    }
+
+    fn compact(&self) -> AliasedResult<()> {
+        // naive compaction
+        // Create temp file in same directory
+        let temp_path = self.log_path.with_extension("log.compact");
+
+        {
+            let mut temp_file = File::create(&temp_path)?;
+
+            for (k, v) in &self.store {
+                let cmd = LogCommand::Set {
+                    key: k.clone(),
+                    value: v.clone(),
+                };
+
+                let serialized = serde_json::to_string(&cmd)?;
+                writeln!(temp_file, "{}", serialized)?;
+            }
+
+            // Ensure file contents are flushed to disk
+            temp_file.sync_all()?;
+        }
+
+        // Atomically replace old log
+        std::fs::rename(&temp_path, &self.log_path)?;
 
         Ok(())
     }
