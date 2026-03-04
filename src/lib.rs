@@ -4,8 +4,8 @@ use ::std::collections::HashMap;
 use failure::{err_msg, Error};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::File,
-    io::{Write, BufRead, BufReader},
+    fs::{File, OpenOptions},
+    io::{BufRead, BufReader, BufWriter, Write},
     path::PathBuf,
 };
 
@@ -32,10 +32,12 @@ pub enum LogCommand {
 /// The `KvStore` stores string key/value pairs.
 ///
 /// Key/value pairs are stored in a `HashMap` in memory and not persisted to disk.
-#[derive(Default)]
 pub struct KvStore {
     store: HashMap<String, String>,
     log_path: PathBuf,
+    live_bytes: usize,
+    log_bytes: usize,
+    writer: BufWriter<File>,
 }
 
 impl KvStore {
@@ -45,7 +47,8 @@ impl KvStore {
         std::fs::create_dir_all(&dir)?;
 
         let log_path = dir.join("kvs.log");
-        let mut store: HashMap<String, String> = HashMap::new();
+        let mut store = HashMap::new();
+        let mut live_bytes = 0;
 
         if log_path.exists() {
             let file = File::open(&log_path)?;
@@ -64,14 +67,44 @@ impl KvStore {
                     }
                 }
             }
+
+            for (k, v) in &store {
+                live_bytes += k.len() + v.len();
+            }
         }
 
-        Ok(KvStore { store, log_path })
+        let log_bytes = if log_path.exists() {
+            std::fs::metadata(&log_path)?.len() as usize
+        } else {
+            0
+        };
+
+
+        let writer = BufWriter::new(
+            OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&log_path)?
+        );
+
+        Ok(KvStore { 
+            store, 
+            log_path,
+            live_bytes, 
+            log_bytes, 
+            writer 
+        })
     }
 
     /// Sets a ket value pair to our KvStore instance
     pub fn set(&mut self, k: String, v: String) -> AliasedResult<()> {
-        self.store.insert(k.clone(), v.clone());
+        if let Some(old_v) = self.store.insert(k.clone(), v.clone()) {
+            // subtract old size
+            self.live_bytes -= k.len() + old_v.len();
+        }
+
+        // add new size
+        self.live_bytes += k.len() + v.len();
 
         let cmd = LogCommand::Set { key: k, value: v };
         self.append_log(&cmd)?;
@@ -89,29 +122,34 @@ impl KvStore {
 
     /// Removes a key value pair from our KvStore instance
     pub fn remove(&mut self, k: String) -> AliasedResult<()> {
-        self.store
+        let old_v = self.store
             .remove(&k)
             .ok_or_else(|| err_msg("Key not found"))?;
+
+        // subtract live size
+        self.live_bytes -= k.len() + old_v.len();
 
         let cmd = LogCommand::Remove { key: k };
         self.append_log(&cmd)?;
 
         Ok(())
     }
-
-    fn append_log(&self, cmd: &LogCommand) -> AliasedResult<()> {
-        use std::fs::OpenOptions;
-        use std::io::Write;
-
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.log_path)?;
+    
+    fn append_log(&mut self, cmd: &LogCommand) -> AliasedResult<()> {
 
         let serialized = serde_json::to_string(cmd)?;
-        writeln!(file, "{}", serialized)?;
+
+        // +1 for newline
+        let sz = serialized.as_bytes().len() + 1;
+        self.log_bytes += sz;
+
+        writeln!(self.writer, "{}", serialized)?;
+        self.writer.flush()?;
+
+        // TODO: batch sync later
 
         if self.should_compact()? {
+            // TODO: compact in background thread
             self.compact()?;
         }
 
@@ -124,17 +162,16 @@ impl KvStore {
         if !self.log_path.exists() {
             return Ok(false);
         }
+        let log_size = self.log_bytes as u64;
+        let live_size = self.live_bytes as u64;
 
-        let metadata = std::fs::metadata(&self.log_path)?;
-        let log_size = metadata.len();
-
-        Ok(log_size > COMPACT_THRESHOLD)
+        Ok(log_size > COMPACT_THRESHOLD && log_size > 2 * live_size)
     }
 
-    fn compact(&self) -> AliasedResult<()> {
-        // naive compaction
-        // Create temp file in same directory
+    fn compact(&mut self) -> AliasedResult<()> {
         let temp_path = self.log_path.with_extension("log.compact");
+
+        let mut new_log_bytes = 0;
 
         {
             let mut temp_file = File::create(&temp_path)?;
@@ -146,16 +183,32 @@ impl KvStore {
                 };
 
                 let serialized = serde_json::to_string(&cmd)?;
+                let sz = serialized.as_bytes().len() + 1;
+
+                new_log_bytes += sz;
+
                 writeln!(temp_file, "{}", serialized)?;
             }
 
-            // Ensure file contents are flushed to disk
             temp_file.sync_all()?;
         }
 
-        // Atomically replace old log
+        // flush and drop old writer
+        self.writer.flush()?;
+        let _ = &self.writer;
+
         std::fs::rename(&temp_path, &self.log_path)?;
+
+        // reopen writer
+        self.writer = BufWriter::new(
+            OpenOptions::new()
+                .append(true)
+                .open(&self.log_path)?
+        );
+
+        self.log_bytes = new_log_bytes;
 
         Ok(())
     }
+
 }

@@ -16,6 +16,7 @@ assert_cmd = "0.11.0"
 predicates = "1.0.0"
 tempfile = "3.0.7"
 walkdir = "2.2.7"
+criterion = "0.5"
 
 [lib]
 test = false
@@ -23,3 +24,7 @@ test = false
 [[bin]]
 name = "kvs"
 test = false
+
+[[bench]]
+name = "benches"
+harness = false
