@@ -1,1 +1,1 @@
-A Log structured KV Store
+A Log structured KV Store - built while doing PingCAP Talent Plan
