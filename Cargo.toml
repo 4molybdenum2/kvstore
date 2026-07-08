@@ -6,10 +6,15 @@ description = "A key-value store"
 edition = "2018"
 
 [dependencies]
-clap = "4.5.49"
+structopt = "0.2.15"
+clap = { version = "4.5.49" , features = ["derive"] }
 failure = "0.1.5"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde = { version = "1.0.89", features = ["derive"] }
+serde_json = "1.0.39"
+log = "0.4.6"
+env_logger = "0.6.1"
+sled = "0.34.6"
+rand = "0.6.5"
 
 [dev-dependencies]
 assert_cmd = "0.11.0"
@@ -22,9 +27,13 @@ criterion = "0.5"
 test = false
 
 [[bin]]
-name = "kvs"
+name = "kvs-client"
+test = false
+
+[[bin]]
+name = "kvs-server"
 test = false
 
 [[bench]]
-name = "benches"
+name = "engine_bench"
 harness = false
